@@ -151,13 +151,13 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue)}
    Пока он пустой, страница попросит вставить адрес и запомнит его на этом устройстве. */
 var API='https://script.google.com/macros/s/AKfycby0zVTmjiOZCZiAXw8N7JB3kJVojajfeFDJ6aGu3Co_zN1398blgIFLfMLB9McqTz3JmQ/exec';
 
-var H=3600000, D=24*H, LS_API='hh1-uchet-api', LS_CODE='hh1-uchet-code';
+var H=3600000, D=24*H, LS_API='hh1-uchet-api', LS_CODE='hh1-uchet-code', LS_TOK='hh1-uchet-key';
 var WD=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 var MON=['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
 var KIND_STAY='Проживание',KIND_REFUND='Возврат';
 
 /* ===== состояние ===== */
-var S=null, C=null, code='', tab='beds', ownerMonth=null, guestFilter='in', busy=false, loadedAt=0, toastT=0;
+var S=null, C=null, code='', tok='', tab='beds', ownerMonth=null, guestFilter='in', busy=false, loadedAt=0, toastT=0;
 function $(id){return document.getElementById(id)}
 function lsGet(k){try{return localStorage.getItem(k)||''}catch(e){return ''}}
 function lsSet(k,v){try{if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)}catch(e){}}
@@ -181,19 +181,24 @@ function cashName(){return C.methods[0]||'Наличные'}
 /* ===== связь с сервером ===== */
 function setBusy(b){busy=b;$('busy').classList.toggle('on',b);document.querySelectorAll('.sheet .btn').forEach(function(x){x.disabled=b})}
 function toast(msg,bad){var t=$('toast');t.textContent=msg;t.className='toast on'+(bad?' bad':'');clearTimeout(toastT);toastT=setTimeout(function(){t.className='toast'},bad?6000:2500)}
-function post(op){
-  return fetch(apiUrl(),{method:'POST',body:JSON.stringify({code:code,op:op||null})}).then(function(r){
+/* Вход: код отправляется один раз, сервер выдаёт телефону ключ устройства. Дальше запросы идут по ключу. */
+function authBody(extra){var b=tok?{tok:tok}:{code:code};if(extra)for(var k in extra)b[k]=extra[k];return b}
+function devName(){try{return String(navigator.userAgent||'').slice(0,120)}catch(e){return ''}}
+function keepKey(res){if(res&&res.tok){tok=res.tok;lsSet(LS_TOK,tok);code='';lsSet(LS_CODE,'')}}
+function post(op,extra){
+  var b=authBody(extra);b.op=op||null;
+  return fetch(apiUrl(),{method:'POST',body:JSON.stringify(b)}).then(function(r){
     if(!r.ok)throw new Error('http');return r.json();
   });
 }
 function accept(res){S=res;C=res.cfg;loadedAt=Date.now()}
 /* op — запись на сервер; done — что сделать после ответа. Сервер всегда возвращает свежие данные. */
-function send(op,done,errEl,offMsg){
+function send(op,done,errEl,offMsg,extra){
   if(busy)return;setBusy(true);
-  post(op).then(function(res){
+  post(op,extra).then(function(res){
     setBusy(false);
-    if(res&&res.ok){accept(res);render(true);if(done)done();return}
-    if(res&&res.auth===false){if(S){logout('Код больше не действует. Войдите заново.');return}code='';lsSet(LS_CODE,'')}
+    if(res&&res.ok){keepKey(res);accept(res);render(true);if(done)done();return}
+    if(res&&res.auth===false){if(S){logout(res.error||'Вход устарел. Введите код ещё раз.');return}code='';lsSet(LS_CODE,'');tok='';lsSet(LS_TOK,'')}
     var m=(res&&res.error)||'Не получилось сохранить.';
     if(errEl&&$(errEl))$(errEl).textContent=m;else toast(m,true);
     if(op)refresh();
@@ -205,9 +210,11 @@ function send(op,done,errEl,offMsg){
 }
 function refresh(){
   if(busy||!S||$('sheet').classList.contains('on'))return;
-  post(null).then(function(res){if(res&&res.ok&&!busy&&!$('sheet').classList.contains('on')){accept(res);render(true)}else if(res&&res.auth===false)logout('Код больше не действует. Войдите заново.')}).catch(function(){});
+  post(null).then(function(res){if(res&&res.ok&&!busy&&!$('sheet').classList.contains('on')){accept(res);render(true)}else if(res&&res.auth===false)logout(res.error||'Вход устарел. Введите код ещё раз.')}).catch(function(){});
 }
-function logout(msg){S=null;C=null;code='';lsSet(LS_CODE,'');closeSheet();render();if(msg)toast(msg,true)}
+function logout(msg){
+  if(tok&&!msg){try{fetch(apiUrl(),{method:'POST',body:JSON.stringify({tok:tok,logout:true})}).catch(function(){})}catch(e){}}
+  S=null;C=null;code='';tok='';lsSet(LS_CODE,'');lsSet(LS_TOK,'');closeSheet();render();if(msg)toast(msg,true)}
 
 /* ===== расчёты ===== */
 function paidOf(st){var s=0;for(var i=0;i<S.pays.length;i++)if(S.pays[i].stay===st.id)s+=S.pays[i].amount;return s}
@@ -246,7 +253,7 @@ function vLogin(){
 }
 function login(c){
   code=String(c||'').trim();if(!code){if($('gErr'))$('gErr').textContent='Введите код.';return}
-  send(null,function(){lsSet(LS_CODE,code);tab='beds'},'gErr');
+  send(null,function(){if(!tok)lsSet(LS_CODE,code);tab='beds'},'gErr',null,{login:true,dev:devName()});
 }
 
 /* ===== отрисовка ===== */
@@ -460,7 +467,7 @@ function lookup(){
   if(k.length<10){findKey='';$('cFound').textContent='';return}
   if(k===findKey)return;findKey=k;clearTimeout(findT);
   findT=setTimeout(function(){
-    fetch(apiUrl(),{method:'POST',body:JSON.stringify({code:code,find:k})}).then(function(r){return r.json()}).then(function(res){
+    fetch(apiUrl(),{method:'POST',body:JSON.stringify(authBody({find:k}))}).then(function(r){return r.json()}).then(function(res){
       if(!$('cFound')||findKey!==k||!res||!res.ok)return;var f=res.found;
       if(!f){$('cFound').textContent='Новый гость: по этому номеру раньше не заселялся.';return}
       if(!$('cName').value.trim())$('cName').value=f.name;
@@ -678,8 +685,9 @@ document.addEventListener('visibilitychange',function(){if(!document.hidden)refr
 setInterval(function(){if(!document.hidden)refresh()},60000);
 
 render();
-var saved=lsGet(LS_CODE);
-if(saved&&apiUrl()){code=saved;send(null,null,'gErr')}
+var savedKey=lsGet(LS_TOK),saved=lsGet(LS_CODE);
+if(savedKey&&apiUrl()){tok=savedKey;send(null,null,'gErr')}
+else if(saved&&apiUrl()){code=saved;send(null,null,'gErr',null,{login:true,dev:devName()})}  /* телефон входил по коду раньше: получаем ключ, код из памяти телефона удаляется */
 })();
 </script>
 </body>
