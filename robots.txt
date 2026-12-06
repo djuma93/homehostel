@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /homehostel/uchet/
+Disallow: /uchet/
 
 Sitemap: https://djuma93.github.io/homehostel/sitemap.xml
