@@ -1,0 +1,5 @@
+# Нашли уязвимость на сайте Home Hostel №1? Сообщите, пожалуйста.
+Contact: https://wa.me/77088134595
+Expires: 2027-12-06T00:00:00.000Z
+Preferred-Languages: ru, kk, en
+Canonical: https://djuma93.github.io/homehostel/.well-known/security.txt
